@@ -37,6 +37,7 @@
 - [[Trading Logs]]
 
 ### SST Mod Files
+- [[Mod Scripts]]
 - [[SST Mod Entry Point]]
 - [[SST_PlayerCommands]]
 - [[SST_InventoryEventLogger]]
