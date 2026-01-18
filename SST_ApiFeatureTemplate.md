@@ -1,147 +1,250 @@
-# SST_ApiFeatureTemplate
+# SST_ApiFeatureTemplate.c
 
-`SST_ApiFeatureTemplate.c` is a reference implementation and starting point for adding new API-backed features to SST.
+Purpose: a copy/paste template for adding a new SST feature that is backed by the Node API using the **standard JSON queue → processing → results** pattern.
 
-It defines the standard pattern used throughout SST for safely passing data between the DayZ server and the external API using JSON queue and result files.
+Source file: [SST/Scripts/4_World/SST/SST_ApiFeatureTemplate.c](../../SST/Scripts/4_World/SST/SST_ApiFeatureTemplate.c)
 
-This file is not intended to provide gameplay functionality by itself. It exists to:
-- Enforce consistency across features
-- Reduce boilerplate for contributors
-- Prevent unsafe or poorly structured API integrations
+---
 
-## What this file demonstrates
+## When to use this pattern
 
-The template shows both directions of SST’s file-based bridge:
+Use this template when you want:
 
-### API → Server
-- The external API writes a JSON queue file
-- The server periodically reads and processes requests
-- Results are written back to disk for the API to read
+- A dashboard/API endpoint that triggers server work (spawn, modify, purge, repair, etc.)
+- A **durable** transport (JSON files) instead of RPC
+- Requests that can be audited and retried
 
-### Server → API
-- The server writes optional snapshot/export JSON files
-- The API reads these and exposes them via HTTP endpoints
+This is the exact same “bridge” pattern used by existing SST features like player commands, item grants, and vehicle key generation.
 
-This pattern is used by inventory actions, vehicle commands, economy features, and admin tools.
+---
 
-## File responsibilities
+## Files created at runtime
 
-This template includes examples of:
+The template uses these paths (all relative to the DayZ profile):
 
-- JSON DTO (Data Transfer Object) definitions
-- Queue and result file schemas
-- Safe timed polling loops
-- Request validation and processing
-- Optional server-side export snapshots
-- Helper utilities for testing and debugging
+- Queue (API → server): `$profile:SST/api/template_queue.json`
+- Results (server → API): `$profile:SST/api/template_results.json`
+- Optional export (server → API snapshot): `$profile:SST/template_export.json`
 
-It is designed to be copied and adapted, not modified directly.
+You should rename these filenames for your feature.
 
-## How to use this template
+---
 
-To create a new API-backed feature:
+## What to edit (the fast checklist)
 
-1. Copy `SST_ApiFeatureTemplate.c`
-2. Rename the file to match your feature  
-   Example: `SST_MyFeature.c`
-3. Rename all classes prefixed with `SST_Template*`
-4. Choose unique filenames for:
-   - Queue file
-   - Results file
-   - Optional export file
-5. Call `Start()` on your service from the mod init entrypoint
-6. Add matching endpoints in the Node API:
-   - One endpoint to write queue JSON
-   - One endpoint to read results and/or exports
+1. Copy the script file and rename it, for example:
+   - `SST_ApiFeatureTemplate.c` → `SST_MyFeature.c`
+2. Rename DTOs and service class:
+   - `SST_TemplateRequest`, `SST_TemplateQueue`, `SST_TemplateService`, etc.
+3. Choose unique queue/results/export file names.
+4. Decide the request schema:
+   - required fields
+   - validation rules
+   - statuses (`pending`, `completed`, `failed`)
+5. Start the service (usually from mission init).
+6. Add matching Node API endpoints:
+   - one that **writes** the queue JSON
+   - one that **reads** the results JSON
+   - optionally one that **reads** the export snapshot
 
-## JSON flow overview
+---
 
-### Queue file (API → Server)
+## Request/queue schema
 
-Written by the API under:
+### Request DTO
 
-$profile:SST/api/
+The request DTO is designed to be JSON-serializable with `JsonFileLoader`:
 
+```c
+class SST_TemplateRequest
+{
+	string requestId;
+	string playerId;
+	string action;
 
-Contains an array of requests with fields such as:
-- requestId
-- playerId (optional)
-- action
-- payload values
-- processed / status / result (written by server)
+	string payloadText;
+	float payloadValue;
+	float posX;
+	float posY;
+	float posZ;
 
-The server:
-- Reads the queue
-- Processes unhandled requests
-- Annotates each request with results
-- Writes the results file
-- Clears the queue
+	bool processed;
+	string status;
+	string result;
+	string processedAt;
+}
+```
 
-### Result file (Server → API)
+Guidelines:
 
-Written after processing the queue.
+- Keep fields **public** and **simple** (strings, numbers, bools, vectors)
+- Avoid nested complex types unless you control detailing (arrays of DTOs are fine)
+- Don’t put secrets in JSON
 
-The API:
-- Reads this file
-- Returns results to the caller
-- Uses requestId to correlate responses
+### Queue wrapper
 
-### Optional export file (Server → API)
+Use a single root object that contains `requests`:
 
-Used for periodic snapshots or logs that do not require requests, such as:
-- Heartbeats
-- State dumps
-- Summary data
+```c
+class SST_TemplateQueue
+{
+	ref array<ref SST_TemplateRequest> requests = new array<ref SST_TemplateRequest>();
+}
+```
 
-## Execution model
+This matches the existing queues used by SST.
 
-- Runs only on the server
-- Uses timed polling via the call queue
-- Never blocks the game thread
-- Processes requests in small, controlled batches
+---
 
-All heavy logic and querying is handled externally by the API.
+## Service lifecycle (how it runs)
 
-## Safety rules enforced by this pattern
+The service is inert until you call:
 
-- No direct network sockets in-game
-- No real-time RPC spam
-- No long-running loops
-- No secrets stored in JSON
-- All player actions validated server-side
+```c
+SST_TemplateService.Start();
+```
 
-This keeps SST stable and predictable under load.
+Internally it:
 
-## Helper utilities
+- Ensures `$profile:SST` and `$profile:SST/api` exist
+- Guards server-only execution with `GetGame().IsServer()`
+- Uses `CallLater` to poll the queue periodically
 
-The template includes a small helper API that allows:
-- Creating requests from in-game scripts
-- Enqueueing actions without rewriting JSON logic
-- Generating example JSON files for testing
+Polling loop (simplified):
 
-In production, the external API is expected to own queue creation.
+```c
+GetGame().GetCallQueue(CALL_CATEGORY_SYSTEM)
+	.CallLater(ProcessQueueAndSchedule, QUEUE_POLL_INTERVAL_MS, false);
+```
 
-## When to use this template
+---
 
-Use this template when adding features such as:
-- New admin commands
-- Player-targeted actions
-- Economy or trader operations
-- Vehicle or inventory workflows
-- Any feature requiring API ↔ server communication
+## Processing flow
 
-Do not use it for:
-- Purely internal logic
-- One-off debug scripts
-- Client-side features
+### 1) Load queue JSON
 
-## Summary
+```c
+if (!JsonFileLoader<SST_TemplateQueue>.LoadFile(QUEUE_FILE, queue, errorMsg))
+	return;
+```
 
-`SST_ApiFeatureTemplate.c` defines the contract between the DayZ server and the SST API.
+### 2) Process unprocessed requests
 
-If a feature talks to the API, it should follow this pattern.
+```c
+foreach (SST_TemplateRequest req : queue.requests)
+{
+	if (!req || req.processed)
+		continue;
 
-Consistency here is what allows SST to scale without turning into a mess of custom logic.
+	HandleRequest(req);
+}
+```
 
+### 3) Save results + clear queue
 
+The template writes the annotated queue to `RESULT_FILE`, then clears `QUEUE_FILE`.
 
+This is important because:
+
+- results remain stable for the API/UI to read
+- the API can write new commands without merging conflicts
+
+---
+
+## Implementing your feature logic
+
+Your main extension point is:
+
+```c
+protected void HandleRequest(SST_TemplateRequest req)
+```
+
+Recommended conventions:
+
+- Always set `req.processed = true` and `req.processedAt`
+- Use `req.status` one of:
+  - `pending` (initial)
+  - `completed` (success)
+  - `failed` (failure)
+- Use `req.result` as a compact code (`SUCCESS`, `PLAYER_NOT_FOUND`, etc.)
+
+Example action routing:
+
+```c
+if (req.action == "repair_vehicle")
+{
+	// do work
+	req.status = "completed";
+	req.result = "SUCCESS";
+	return;
+}
+
+req.status = "failed";
+req.result = "UNKNOWN_ACTION";
+```
+
+---
+
+## Player lookups (Steam64)
+
+The template includes a standard helper:
+
+```c
+static PlayerBase FindPlayerBySteamId(string steamId)
+```
+
+Notes:
+
+- `ident.GetPlainId()` is the Steam64 id (string)
+- Most API requests should use Steam64
+
+---
+
+## Optional: export snapshots (server → API)
+
+If your feature produces data periodically (not request-driven), you can write a snapshot JSON file.
+
+Example:
+
+```c
+ref SST_TemplateExport snapshot = new SST_TemplateExport();
+snapshot.generatedAt = GetUTCTimestamp();
+
+ref SST_TemplateExportEntry entry = new SST_TemplateExportEntry();
+entry.timestamp = snapshot.generatedAt;
+entry.message = "Template export is running";
+
+snapshot.entries.Insert(entry);
+snapshot.entryCount = snapshot.entries.Count();
+
+JsonFileLoader<SST_TemplateExport>.SaveFile(EXPORT_FILE, snapshot, errorMsg);
+```
+
+---
+
+## Node API integration (what endpoints to add)
+
+A typical pairing in the Node API is:
+
+- `POST /myfeature/do-thing` → append to `template_queue.json`
+- `GET /myfeature/results` → return `template_results.json`
+
+Keep the JSON structure consistent (`{ "requests": [...] }`).
+
+---
+
+## Common pitfalls
+
+- Forgetting to call `Start()` (service never runs)
+- Running on client: always guard with `GetGame().IsServer()` for file I/O and gameplay mutations
+- Queue never clears: ensure you clear the queue after writing results
+- Non-unique `requestId`: include a timestamp + random suffix on the API side
+- JSON fields renamed without updating the API and UI
+
+---
+
+## Related pages
+
+- [Player Commands](SST_PlayerCommands.md)
+- [Inventory + Life Event Logger (+ Grant/Delete API)](SST_InventoryEventLogger.md)
+- [Vehicle Tracker](SST_VehicleTracker.md)
