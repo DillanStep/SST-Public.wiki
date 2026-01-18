@@ -1,21 +1,17 @@
-# Commands API
+# Economy API
 
-Commands are executed in-game via a JSON queue.
+Economy endpoints combine:
+
+- trade logs from Expansion Market
+- spawn/type data parsed from `types.xml`
 
 Endpoints:
 
-- `POST /commands/heal`
-- `POST /commands/teleport`
-- `POST /commands/message`
-- `POST /commands/broadcast`
-- `GET /commands/results`
-- `GET /commands/pending`
+- `GET /economy`
+- `GET /economy/spawn-data`
+- `GET /economy/spawn-data/:className`
 
-Backing files:
+Archive endpoints (if enabled):
 
-- `$profile:SST/api/player_commands.json`
-- `$profile:SST/api/player_commands_results.json`
-
-Implementation:
-
-- [docs/mod/scripts/SST_PlayerCommands.md](../../mod/scripts/SST_PlayerCommands.md)
+- `GET /archive/trades/stats`
+- `GET /archive/trades/top-items`
