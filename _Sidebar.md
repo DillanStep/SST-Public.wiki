@@ -2,7 +2,7 @@
 
 - **Home**
   - [[Home]]
--[[JSON Performance Concerns]]
+  - [[JSON Performance Concerns]]
 
 ## Getting Started
 - [[Installation]]
