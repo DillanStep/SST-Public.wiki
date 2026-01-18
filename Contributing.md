@@ -4,7 +4,7 @@ This project is split into three main parts:
 
 - **DayZ Mod (Enforce Script):** the in-game exporter + command runner
 - **Node API:** reads/writes JSON files and serves REST endpoints
-- **Web Dashboard:** React UI that talks to the API (I know! Yuck! I was pissed when I decided on react. But i will change the framework in future updates)
+- **Web Dashboard:** React UI that talks to the API (I know! Yuck! I was drunk when I decided on react. But i will change the framework in future updates)
 
 If you’re not sure where a change belongs, open an issue/discussion first with:
 
